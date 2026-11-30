@@ -1,0 +1,1959 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DentoBot-6DOF — Интерактивный 3D-симулятор мехатронного манипулятора</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #17384c;
+            color: #e2e8f0;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            user-select: none;
+        }
+
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        #canvas-container canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .hud-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 10;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 12px;
+            gap: 10px;
+        }
+
+        .hud-interactive {
+            pointer-events: auto;
+        }
+
+        .glass-panel {
+            background: rgba(11, 19, 34, 0.84);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-radius: 14px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+        }
+
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+            border-radius: 999px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(100, 116, 139, 0.5);
+            border-radius: 999px;
+        }
+
+        .scene-label {
+            position: fixed;
+            z-index: 6;
+            pointer-events: none;
+            transform: translate(-50%, -125%);
+            padding: 3px 8px;
+            border-radius: 7px;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            color: #e2e8f0;
+            background: rgba(10, 18, 32, 0.82);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            white-space: nowrap;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+            transition: opacity 0.15s ease;
+        }
+
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 6px;
+            border-radius: 999px;
+            background: rgba(51, 65, 85, 0.85);
+            outline: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #0f172a;
+            cursor: pointer;
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+        }
+
+        .toast-banner {
+            position: fixed;
+            left: 50%;
+            bottom: 18px;
+            transform: translateX(-50%);
+            z-index: 30;
+            padding: 8px 16px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 500;
+            background: rgba(15, 23, 42, 0.95);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #f1f5f9;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+        }
+
+        .toast-banner.visible {
+            opacity: 1;
+        }
+    </style>
+</head>
+<body>
+    <!-- 3D WebGL Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Floating 3D Scene Labels -->
+    <div id="label-base" class="scene-label">базовый (J1–J2)</div>
+    <div id="label-jaw" class="scene-label">челюсть (Зуб #46)</div>
+    <div id="label-sensor" class="scene-label">6-осевой датчик силы F/T</div>
+    <div id="label-scanner" class="scene-label">Стереокамера + 3D-лидар</div>
+
+    <!-- Non-blocking Toast Notification -->
+    <div id="toast-msg" class="toast-banner"></div>
+
+    <!-- HUD Overlay -->
+    <div class="hud-layer">
+        <!-- Top Telemetry Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="glass-panel hud-interactive px-3.5 py-2 flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-300 font-mono-tech font-bold text-xs">
+                    6DOF
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-bold text-sm text-white tracking-tight">DentoBot-6DOF</span>
+                        <span id="state-badge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                            АВТОНОМНЫЙ РЕЖИМ
+                        </span>
+                    </div>
+                    <div id="state-subtext" class="text-[11px] text-slate-400">
+                        Ожидание запуска цикла препарирования и пломбирования
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-panel hud-interactive px-3.5 py-2 hidden md:flex items-center gap-5 font-mono-tech text-xs">
+                <div>
+                    <div class="text-[10px] text-slate-400 uppercase">Сила Fz / Лимит</div>
+                    <div>
+                        <span id="telemetry-fz" class="text-sky-300 font-semibold">0.00 Н</span>
+                        <span class="text-slate-500">/</span>
+                        <span id="telemetry-flimit" class="text-amber-300">2.80 Н</span>
+                    </div>
+                </div>
+                <div class="h-6 w-px bg-slate-700/70"></div>
+                <div>
+                    <div class="text-[10px] text-slate-400 uppercase">TCP (X / Y / Z)</div>
+                    <div id="telemetry-tcp" class="text-emerald-300">X:0.0 Y:95.0 Z:-10.0</div>
+                </div>
+                <div class="h-6 w-px bg-slate-700/70"></div>
+                <div>
+                    <div class="text-[10px] text-slate-400 uppercase">Зрение / Трекинг</div>
+                    <div id="telemetry-vision" class="text-cyan-300">Цель захвачена</div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 hud-interactive">
+                <button id="btn-reset-cam" class="glass-panel px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800/80 transition">
+                    Камера
+                </button>
+                <button id="btn-estop" class="px-4 py-2.5 rounded-xl font-bold text-xs tracking-wide bg-rose-600 hover:bg-rose-500 active:scale-[0.99] text-white border border-rose-400/40 shadow-lg shadow-rose-950/60 transition">
+                    E-STOP
+                </button>
+            </div>
+        </div>
+
+        <!-- Middle & Bottom Workspace -->
+        <div class="flex-1 min-h-0 flex flex-col lg:flex-row justify-between items-stretch lg:items-end gap-3 overflow-hidden">
+            <!-- Left Column: Vision Feed, Jaw Tracking Test, Event Log -->
+            <div class="w-full lg:w-72 flex flex-row lg:flex-col gap-2.5 overflow-x-auto lg:overflow-y-auto custom-scroll hud-interactive max-h-full pr-0.5">
+                <!-- Stereo Camera + 3D LiDAR Canvas -->
+                <div class="glass-panel p-2.5 shrink-0 w-64 lg:w-full">
+                    <div class="flex items-center justify-between text-[11px] mb-1.5">
+                        <span class="font-semibold text-cyan-300 flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                            СТЕРЕОКАМЕРА + 3D ЛИДАР
+                        </span>
+                        <span class="font-mono-tech text-[10px] text-slate-400">60 FPS</span>
+                    </div>
+                    <div class="relative rounded-lg overflow-hidden border border-slate-700/80 bg-slate-950">
+                        <canvas id="vision-canvas" class="w-full h-28 block"></canvas>
+                        <div class="absolute top-1.5 left-2 font-mono-tech text-[10px] text-emerald-300/90">
+                            Tooth #46 | Caries: <span id="vision-caries-pct">100%</span>
+                        </div>
+                        <div class="absolute top-1.5 right-2 font-mono-tech text-[10px] text-sky-300/90">
+                            Fill: <span id="vision-fill-pct">0%</span>
+                        </div>
+                        <div id="vision-offset-tag" class="absolute bottom-1.5 left-2 font-mono-tech text-[10px] text-amber-300">
+                            Смещение челюсти: ΔX=0мм, ΔZ=0мм
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Patient Jaw Tracking Test -->
+                <div class="glass-panel p-2.5 shrink-0 w-64 lg:w-full space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-semibold text-slate-200">ТРЕКИНГ ЧЕЛЮСТИ</span>
+                        <button id="btn-shift-jaw" class="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition">
+                            Сместить челюсть
+                        </button>
+                    </div>
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
+                            <span>Сдвиг X</span>
+                            <span id="jaw-x-val" class="text-sky-300">0 мм</span>
+                        </div>
+                        <input id="slider-jaw-x" type="range" min="-20" max="20" step="1" value="0" class="w-full">
+                    </div>
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
+                            <span>Сдвиг Z</span>
+                            <span id="jaw-z-val" class="text-sky-300">0 мм</span>
+                        </div>
+                        <input id="slider-jaw-z" type="range" min="-20" max="20" step="1" value="0" class="w-full">
+                    </div>
+                </div>
+
+                <!-- HMI Event Log -->
+                <div class="glass-panel p-2.5 shrink-0 w-64 lg:w-full flex-1 min-h-[105px] max-h-40 flex flex-col">
+                    <div class="text-[11px] font-semibold text-slate-200 mb-1.5">ЖУРНАЛ СОБЫТИЙ (HMI)</div>
+                    <div id="event-log" class="flex-1 overflow-y-auto custom-scroll space-y-1 font-mono-tech text-[10px] leading-snug pr-1"></div>
+                </div>
+            </div>
+
+            <!-- Right Column: Autonomous Cycle, Doctor Override, Force & View Controls -->
+            <div class="w-full lg:w-80 glass-panel p-3 hud-interactive overflow-y-auto custom-scroll max-h-[44vh] lg:max-h-[calc(100vh-84px)] space-y-3">
+                <!-- Autonomous Cycle Controls -->
+                <div class="space-y-2">
+                    <button id="btn-start-auto" class="w-full py-2.5 px-3 rounded-xl font-bold text-xs bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-950/40 transition flex items-center justify-center gap-2">
+                        <span>▶</span>
+                        <span>АВТО-РЕЖИМ: ЗАПУСК</span>
+                    </button>
+
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button id="btn-doctor-override" class="py-2 px-2.5 rounded-xl text-[11px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/35 transition">
+                            ✋ Ручной контроль
+                        </button>
+                        <button id="btn-pause-cycle" class="py-2 px-2.5 rounded-xl text-[11px] font-semibold bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-600/50 transition">
+                            ⏸ Пауза / Продолжить
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <button id="btn-test-drill" class="py-1.5 px-2 rounded-lg text-[10px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/35 transition">
+                            🛠 Сверление
+                        </button>
+                        <button id="btn-test-fill" class="py-1.5 px-2 rounded-lg text-[10px] font-semibold bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-400/35 transition">
+                            💉 Пломба + УФ
+                        </button>
+                        <button id="btn-new-tooth" class="py-1.5 px-2 rounded-lg text-[10px] font-semibold bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-600/50 transition">
+                            🦷 Новый зуб
+                        </button>
+                    </div>
+
+                    <!-- 5-Step Progress Bar -->
+                    <div class="grid grid-cols-5 gap-1 pt-0.5">
+                        <div id="step-bar-1" class="h-1.5 rounded-full bg-slate-700 transition-colors" title="1. Сканирование"></div>
+                        <div id="step-bar-2" class="h-1.5 rounded-full bg-slate-700 transition-colors" title="2. Наведение"></div>
+                        <div id="step-bar-3" class="h-1.5 rounded-full bg-slate-700 transition-colors" title="3. Препарирование кариеса"></div>
+                        <div id="step-bar-4" class="h-1.5 rounded-full bg-slate-700 transition-colors" title="4. Внесение композита"></div>
+                        <div id="step-bar-5" class="h-1.5 rounded-full bg-slate-700 transition-colors" title="5. УФ-полимеризация"></div>
+                    </div>
+
+                    <!-- Live J1..J6 Angles -->
+                    <div class="grid grid-cols-3 gap-1 bg-slate-950/75 border border-slate-800 rounded-lg p-1.5 font-mono-tech text-[10px] text-slate-300">
+                        <div>J1: <span id="deg-j1" class="text-sky-300">0°</span></div>
+                        <div>J2: <span id="deg-j2" class="text-sky-300">-20°</span></div>
+                        <div>J3: <span id="deg-j3" class="text-sky-300">-45°</span></div>
+                        <div>J4: <span id="deg-j4" class="text-sky-300">0°</span></div>
+                        <div>J5: <span id="deg-j5" class="text-sky-300">-25°</span></div>
+                        <div>J6: <span id="deg-j6" class="text-sky-300">0°</span></div>
+                    </div>
+                </div>
+
+                <!-- Doctor Manual Override Panel -->
+                <div class="border-t border-slate-800/90 pt-2.5 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-semibold text-slate-200">ПУЛЬТ ВРАЧА (TCP X/Y/Z)</span>
+                        <div class="flex rounded-lg overflow-hidden border border-slate-700 text-[10px] font-mono-tech">
+                            <button id="step-size-05" class="px-2 py-0.5 bg-sky-500/25 text-sky-200 font-semibold">0.5мм</button>
+                            <button id="step-size-20" class="px-2 py-0.5 bg-slate-900 text-slate-400 hover:text-slate-200">2.0мм</button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-1.5 text-center font-mono-tech text-[10px]">
+                        <div class="bg-slate-950/65 border border-slate-800/80 rounded-lg p-1.5 space-y-1">
+                            <div class="text-slate-400">Ось X</div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button data-jog="x" data-dir="-1" class="jog-btn py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">-X</button>
+                                <button data-jog="x" data-dir="1" class="jog-btn py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">+X</button>
+                            </div>
+                        </div>
+                        <div class="bg-slate-950/65 border border-slate-800/80 rounded-lg p-1.5 space-y-1">
+                            <div class="text-slate-400">Ось Y</div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button data-jog="y" data-dir="-1" class="jog-btn py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">-Y</button>
+                                <button data-jog="y" data-dir="1" class="jog-btn py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">+Y</button>
+                            </div>
+                        </div>
+                        <div class="bg-slate-950/65 border border-slate-800/80 rounded-lg p-1.5 space-y-1">
+                            <div class="text-slate-400">Ось Z</div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button data-jog="z" data-dir="-1" class="jog-btn py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">-Z</button>
+                                <button data-jog="z" data-dir="1" class="jog-btn py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">+Z</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 3-Tool Turret Selector -->
+                    <div class="grid grid-cols-3 gap-1.5 text-[10px] font-semibold">
+                        <button data-tool="0" class="tool-btn py-1.5 px-1.5 rounded-lg bg-sky-500/20 border border-sky-400/50 text-sky-200 transition">
+                            1) сверло
+                        </button>
+                        <button data-tool="1" class="tool-btn py-1.5 px-1.5 rounded-lg bg-slate-900/90 border border-slate-700/70 text-slate-300 hover:border-slate-500 transition">
+                            2) пломба
+                        </button>
+                        <button data-tool="2" class="tool-btn py-1.5 px-1.5 rounded-lg bg-slate-900/90 border border-slate-700/70 text-slate-300 hover:border-slate-500 transition">
+                            3) УФ
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button id="btn-toggle-actuator" class="py-1.5 px-2 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 transition">
+                            ⚡ Вкл. привод
+                        </button>
+                        <button id="btn-trigger-scan" class="py-1.5 px-2 rounded-lg text-[11px] font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-400/40 transition">
+                            📡 3D-Скан
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Force Sensor, Limits & View Options -->
+                <div class="border-t border-slate-800/90 pt-2.5 space-y-2">
+                    <div class="flex items-center justify-between text-[11px]">
+                        <span class="font-semibold text-slate-200">ДАТЧИК СИЛЫ F/T (Fz)</span>
+                        <span id="force-readout-inline" class="font-mono-tech text-sky-300 font-semibold">0.00 Н</span>
+                    </div>
+                    <canvas id="force-chart" class="w-full h-12 rounded-lg bg-slate-950/80 border border-slate-800 block"></canvas>
+
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
+                            <span>Лимит усилия (защита пульпы)</span>
+                            <span id="force-limit-val" class="text-amber-300">2.8 Н</span>
+                        </div>
+                        <input id="slider-force-limit" type="range" min="1.0" max="5.0" step="0.1" value="2.8" class="w-full">
+                    </div>
+
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
+                            <span>Скорость подачи осей</span>
+                            <span id="feed-rate-val" class="text-sky-300">100%</span>
+                        </div>
+                        <input id="slider-feed-rate" type="range" min="25" max="150" step="5" value="100" class="w-full">
+                    </div>
+
+                    <div class="flex items-center justify-between pt-0.5 gap-2">
+                        <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                            <input id="chk-coolant" type="checkbox" checked class="rounded accent-sky-400">
+                            <span>Охлаждение</span>
+                        </label>
+                        <button id="btn-xray" class="py-1 px-2.5 rounded-lg text-[10px] font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-600/50 transition">
+                            🩻 Рентген
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            // -------------------------------------------------------------------------
+            // 1. UI & LOGGING HELPERS (NO alert() OR confirm())
+            // -------------------------------------------------------------------------
+            const logContainer = document.getElementById('event-log');
+            const toastEl = document.getElementById('toast-msg');
+            let toastTimer = null;
+
+            function showToast(text) {
+                toastEl.textContent = text;
+                toastEl.classList.add('visible');
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => toastEl.classList.remove('visible'), 2400);
+            }
+
+            function addLog(message, tone) {
+                const now = new Date();
+                const ts = now.toTimeString().slice(0, 8);
+                const colorMap = {
+                    info: 'text-slate-300',
+                    auto: 'text-emerald-300',
+                    warn: 'text-amber-300',
+                    error: 'text-rose-400'
+                };
+                const row = document.createElement('div');
+                row.className = colorMap[tone] || 'text-slate-300';
+                row.textContent = '[' + ts + '] ' + message;
+                logContainer.appendChild(row);
+                logContainer.scrollTop = logContainer.scrollHeight;
+            }
+
+            // -------------------------------------------------------------------------
+            // 2. THREE.JS SCENE, RENDERER, LIGHTING & ORBIT CONTROLS
+            // -------------------------------------------------------------------------
+            const container = document.getElementById('canvas-container');
+            const scene = new THREE.Scene();
+            // Soft vertical gradient backdrop (deep teal-indigo dusk)
+            (function () {
+                const c = document.createElement('canvas');
+                c.width = 8; c.height = 512;
+                const g = c.getContext('2d');
+                const grd = g.createLinearGradient(0, 0, 0, 512);
+                grd.addColorStop(0.00, '#0b1c2e');
+                grd.addColorStop(0.45, '#17384c');
+                grd.addColorStop(0.75, '#1f4a5c');
+                grd.addColorStop(1.00, '#245566');
+                g.fillStyle = grd;
+                g.fillRect(0, 0, 8, 512);
+                const tex = new THREE.CanvasTexture(c);
+                scene.background = tex;
+            })();
+            scene.fog = new THREE.FogExp2(0x1d4659, 0.017);
+
+            const camera = new THREE.PerspectiveCamera(
+                44,
+                Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
+                0.1,
+                120
+            );
+            const DEFAULT_CAM_POS = new THREE.Vector3(6.6, 5.2, 7.2);
+            const DEFAULT_CAM_TARGET = new THREE.Vector3(0.4, 2.0, -0.4);
+            camera.position.copy(DEFAULT_CAM_POS);
+
+            const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.08;
+            container.appendChild(renderer.domElement);
+
+            const controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.target.copy(DEFAULT_CAM_TARGET);
+            controls.maxPolarAngle = Math.PI * 0.49;
+            controls.minDistance = 2.8;
+            controls.maxDistance = 22;
+
+            // Lighting setup
+            const hemiLight = new THREE.HemisphereLight(0xcdeeff, 0x2b4a57, 0.95);
+            hemiLight.position.set(0, 15, 0);
+            scene.add(hemiLight);
+
+            const keyLight = new THREE.DirectionalLight(0xfff2e2, 1.4);
+            keyLight.position.set(7, 12, 8);
+            keyLight.castShadow = true;
+            keyLight.shadow.mapSize.width = 1024;
+            keyLight.shadow.mapSize.height = 1024;
+            keyLight.shadow.camera.near = 1;
+            keyLight.shadow.camera.far = 35;
+            const dCam = 8;
+            keyLight.shadow.camera.left = -dCam;
+            keyLight.shadow.camera.right = dCam;
+            keyLight.shadow.camera.top = dCam;
+            keyLight.shadow.camera.bottom = -dCam;
+            keyLight.shadow.bias = -0.0005;
+            scene.add(keyLight);
+
+            const rimLight = new THREE.DirectionalLight(0x5eead4, 0.5);
+            rimLight.position.set(-8, 6, -7);
+            scene.add(rimLight);
+
+            // Soft round stage floor with radial glow, subtle rings and faint grid
+            const floorTex = (function () {
+                const c = document.createElement('canvas');
+                c.width = c.height = 512;
+                const g = c.getContext('2d');
+                const grd = g.createRadialGradient(256, 256, 20, 256, 256, 256);
+                grd.addColorStop(0.0, '#3a6b80');
+                grd.addColorStop(0.45, '#2a5568');
+                grd.addColorStop(1.0, '#1d4659');
+                g.fillStyle = grd;
+                g.fillRect(0, 0, 512, 512);
+                return new THREE.CanvasTexture(c);
+            })();
+            const floorMesh = new THREE.Mesh(
+                new THREE.CircleGeometry(16, 96),
+                new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.6, metalness: 0.12 })
+            );
+            floorMesh.rotation.x = -Math.PI / 2;
+            floorMesh.position.y = -0.02;
+            floorMesh.receiveShadow = true;
+            scene.add(floorMesh);
+
+            [4.5, 7.5, 11].forEach(function (r, i) {
+                const ring = new THREE.Mesh(
+                    new THREE.RingGeometry(r, r + 0.035, 128),
+                    new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.16 - i * 0.04, side: THREE.DoubleSide })
+                );
+                ring.rotation.x = -Math.PI / 2;
+                ring.position.y = -0.005;
+                scene.add(ring);
+            });
+
+            const gridHelper = new THREE.GridHelper(20, 20, 0x5aa5bd, 0x3d7488);
+            gridHelper.position.y = -0.01;
+            gridHelper.material.transparent = true;
+            gridHelper.material.opacity = 0.14;
+            scene.add(gridHelper);
+
+            // Slow floating dust / bokeh particles for depth
+            const dustCount = 140;
+            const dustGeo = new THREE.BufferGeometry();
+            const dustPos = new Float32Array(dustCount * 3);
+            const dustSeed = [];
+            for (let i = 0; i < dustCount; i++) {
+                dustPos[i * 3] = (Math.random() - 0.5) * 24;
+                dustPos[i * 3 + 1] = Math.random() * 9 + 0.3;
+                dustPos[i * 3 + 2] = (Math.random() - 0.5) * 24;
+                dustSeed.push(Math.random() * Math.PI * 2);
+            }
+            dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+            const dustPoints = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+                color: 0xbfeaff, size: 0.07, transparent: true, opacity: 0.45, depthWrite: false
+            }));
+            scene.add(dustPoints);
+
+            // Materials library (supports X-ray mode toggle)
+            const materials = {
+                basePlate: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.75 }),
+                whiteShell: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.28, metalness: 0.12 }),
+                darkMetal: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.82 }),
+                blueAccent: new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.3, metalness: 0.45 }),
+                copperSensor: new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.32, metalness: 0.78 }),
+                steelTool: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.2, metalness: 0.92 }),
+                gumPink: new THREE.MeshPhysicalMaterial({ color: 0xe9858f, roughness: 0.48, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.4 }),
+                tongueRose: new THREE.MeshPhysicalMaterial({ color: 0xd9677a, roughness: 0.55, metalness: 0.0, clearcoat: 0.25, clearcoatRoughness: 0.5 }),
+                enamelWhite: new THREE.MeshPhysicalMaterial({ color: 0xfcfaf4, roughness: 0.2, metalness: 0.0, clearcoat: 0.6, clearcoatRoughness: 0.18 }),
+                cariesDark: new THREE.MeshStandardMaterial({ color: 0x3b1d12, roughness: 0.85, metalness: 0.02 }),
+                cavityDentin: new THREE.MeshStandardMaterial({ color: 0xe6d3a3, roughness: 0.5, metalness: 0.05 }),
+                compositeRaw: new THREE.MeshStandardMaterial({
+                    color: 0xfacc15,
+                    roughness: 0.35,
+                    metalness: 0.05,
+                    transparent: true,
+                    opacity: 0.88
+                }),
+                compositeCured: new THREE.MeshStandardMaterial({
+                    color: 0xfef9c3,
+                    roughness: 0.18,
+                    metalness: 0.08,
+                    transparent: false,
+                    opacity: 1.0
+                }),
+                syringeBody: new THREE.MeshStandardMaterial({
+                    color: 0xbae6fd,
+                    roughness: 0.18,
+                    metalness: 0.1,
+                    transparent: true,
+                    opacity: 0.55
+                })
+            };
+
+            const xrayTrackedMats = [
+                materials.whiteShell,
+                materials.darkMetal,
+                materials.blueAccent,
+                materials.copperSensor,
+                materials.gumPink,
+                materials.tongueRose,
+                materials.enamelWhite,
+                materials.syringeBody
+            ];
+            const originalOpacity = new Map();
+            xrayTrackedMats.forEach(function (m) {
+                originalOpacity.set(m, { transparent: m.transparent, opacity: m.opacity });
+            });
+
+            let xrayEnabled = false;
+            function setXrayMode(enabled) {
+                xrayEnabled = enabled;
+                xrayTrackedMats.forEach(function (m) {
+                    if (enabled) {
+                        m.transparent = true;
+                        m.opacity = 0.26;
+                        m.depthWrite = false;
+                    } else {
+                        const prev = originalOpacity.get(m);
+                        m.transparent = prev.transparent;
+                        m.opacity = prev.opacity;
+                        m.depthWrite = true;
+                    }
+                    m.needsUpdate = true;
+                });
+            }
+
+            // -------------------------------------------------------------------------
+            // 3. LOWER JAW PHANTOM & TARGET TOOTH (#46) WITH CARIES, CAVITY & FILLING
+            // -------------------------------------------------------------------------
+            const jawGroup = new THREE.Group();
+            jawGroup.position.set(1.65, 0.0, -0.45);
+            scene.add(jawGroup);
+
+            // Jaw pedestal: dark base with a glowing accent ring
+            const jawStand = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.5, 1.7, 0.32, 64),
+                materials.basePlate
+            );
+            jawStand.position.y = 0.16;
+            jawStand.castShadow = true;
+            jawStand.receiveShadow = true;
+            jawGroup.add(jawStand);
+
+            const standRing = new THREE.Mesh(
+                new THREE.TorusGeometry(1.6, 0.025, 12, 96),
+                new THREE.MeshBasicMaterial({ color: 0x5eead4 })
+            );
+            standRing.rotation.x = Math.PI / 2;
+            standRing.position.y = 0.3;
+            jawGroup.add(standRing);
+
+            // Smooth horseshoe gum built from tubes following the tooth arc
+            const ARC_R = 1.15;
+            const ARC_T0 = -Math.PI * 0.48;
+            const ARC_SPAN = Math.PI * 0.96;
+            class ArchCurve extends THREE.Curve {
+                constructor(radius, y, ext) { super(); this.radius = radius; this.y = y; this.ext = ext; }
+                getPoint(u, target) {
+                    const t = ARC_T0 - this.ext + u * (ARC_SPAN + this.ext * 2);
+                    return (target || new THREE.Vector3()).set(Math.cos(t) * this.radius, this.y, Math.sin(t) * this.radius);
+                }
+            }
+            function addGumTube(radius, y, tubeR, flatten, ext) {
+                const tube = new THREE.Mesh(
+                    new THREE.TubeGeometry(new ArchCurve(radius, y, ext), 96, tubeR, 24, false),
+                    materials.gumPink
+                );
+                tube.scale.y = flatten;
+                tube.position.y = y * (1 - flatten);
+                tube.castShadow = true;
+                tube.receiveShadow = true;
+                jawGroup.add(tube);
+                [0, 1].forEach(function (end) {
+                    const t = ARC_T0 - ext + end * (ARC_SPAN + ext * 2);
+                    const cap = new THREE.Mesh(new THREE.SphereGeometry(tubeR, 24, 16), materials.gumPink);
+                    cap.position.set(Math.cos(t) * radius, y, Math.sin(t) * radius);
+                    cap.scale.y = flatten;
+                    cap.position.y = y;
+                    cap.castShadow = true;
+                    jawGroup.add(cap);
+                });
+            }
+            // main gum ridge holding the teeth
+            addGumTube(ARC_R, 0.5, 0.27, 0.8, 0.05);
+            // broader soft alveolar base underneath
+            addGumTube(ARC_R, 0.4, 0.4, 0.5, 0.0);
+
+            // Tongue: soft low mound inside the arch (below the working zone)
+            const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), materials.tongueRose);
+            tongue.scale.set(0.8, 0.3, 0.78);
+            tongue.position.set(0.1, 0.42, 0.0);
+            tongue.receiveShadow = true;
+            jawGroup.add(tongue);
+            const tongueLine = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.1, 8), materials.gumPink);
+            tongueLine.rotation.z = Math.PI / 2;
+            tongueLine.position.set(0.1, 0.715, 0.0);
+            jawGroup.add(tongueLine);
+
+            // Rounded tooth profile (lathe): bulging crown, tapered neck, soft occlusal edge
+            function makeToothGeometry(w, h) {
+                const pts = [
+                    new THREE.Vector2(0.0, 0.0),
+                    new THREE.Vector2(w * 0.72, 0.0),
+                    new THREE.Vector2(w * 0.8, h * 0.18),
+                    new THREE.Vector2(w * 1.0, h * 0.5),
+                    new THREE.Vector2(w * 0.96, h * 0.82),
+                    new THREE.Vector2(w * 0.78, h * 0.96),
+                    new THREE.Vector2(w * 0.45, h * 1.0),
+                    new THREE.Vector2(0.0, h * 0.97)
+                ];
+                return new THREE.LatheGeometry(pts, 28);
+            }
+            const toothTypes = {
+                incisor: { geo: makeToothGeometry(0.15, 0.40), sx: 1.15, sz: 0.62 },
+                canine:  { geo: makeToothGeometry(0.17, 0.44), sx: 1.0, sz: 0.85 },
+                premolar:{ geo: makeToothGeometry(0.18, 0.40), sx: 1.0, sz: 0.95 },
+                molar:   { geo: makeToothGeometry(0.23, 0.38), sx: 1.0, sz: 1.0 }
+            };
+            // Place target molar (#46) on the open front-right arch so it is clearly visible
+            const TARGET_TOOTH_INDEX = 1;
+            for (let i = 0; i < 10; i++) {
+                const t = ARC_T0 + (i / 9) * ARC_SPAN;
+                if (i === TARGET_TOOTH_INDEX) continue;
+                const d = Math.abs(i - 4.5);
+                const type = d <= 1.6 ? toothTypes.incisor : d <= 2.6 ? toothTypes.canine : d <= 3.6 ? toothTypes.premolar : toothTypes.molar;
+                const tooth = new THREE.Mesh(type.geo, materials.enamelWhite);
+                tooth.position.set(Math.cos(t) * ARC_R, 0.58, Math.sin(t) * ARC_R);
+                // face outward along the arch tangent
+                tooth.rotation.y = -t;
+                tooth.scale.set(type.sz, 1, type.sx);
+                tooth.castShadow = true;
+                tooth.receiveShadow = true;
+                jawGroup.add(tooth);
+            }
+
+            // Target molar group (#46)
+            const targetToothGroup = new THREE.Group();
+            const targetAngle = -Math.PI * 0.48 + (TARGET_TOOTH_INDEX / 9) * (Math.PI * 0.96);
+            targetToothGroup.position.set(
+                Math.cos(targetAngle) * 1.15,
+                0.58,
+                Math.sin(targetAngle) * 1.15
+            );
+            jawGroup.add(targetToothGroup);
+
+            const molarCrown = new THREE.Mesh(
+                new THREE.LatheGeometry([
+                    new THREE.Vector2(0.0, 0.0),
+                    new THREE.Vector2(0.2, 0.0),
+                    new THREE.Vector2(0.235, 0.1),
+                    new THREE.Vector2(0.27, 0.26),
+                    new THREE.Vector2(0.265, 0.38),
+                    new THREE.Vector2(0.245, 0.445),
+                    new THREE.Vector2(0.2, 0.465),
+                    new THREE.Vector2(0.0, 0.455)
+                ], 36),
+                materials.enamelWhite
+            );
+            molarCrown.position.y = 0.0;
+            molarCrown.castShadow = true;
+            molarCrown.receiveShadow = true;
+            targetToothGroup.add(molarCrown);
+
+            // Dark caries lesion on occlusal surface
+            const cariesMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.13, 0.1, 0.11, 20),
+                materials.cariesDark
+            );
+            cariesMesh.position.y = 0.44;
+            targetToothGroup.add(cariesMesh);
+
+            // Prepared internal cavity revealed as caries is drilled away
+            const cavityMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.12, 0.095, 0.12, 20),
+                materials.cavityDentin
+            );
+            cavityMesh.position.y = 0.42;
+            cavityMesh.scale.set(0.01, 0.01, 0.01);
+            targetToothGroup.add(cavityMesh);
+
+            // Composite filling mesh
+            const fillingMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.115, 0.09, 0.12, 20),
+                materials.compositeRaw
+            );
+            fillingMesh.position.y = 0.44;
+            fillingMesh.visible = false;
+            fillingMesh.scale.set(0.1, 0.1, 0.1);
+            targetToothGroup.add(fillingMesh);
+
+            // Explicit 3D target coordinate marker (localized caries / cavity position in world space)
+            const targetCoordMarker = new THREE.Group();
+            const targetRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.16, 0.21, 28),
+                new THREE.MeshBasicMaterial({
+                    color: 0x38bdf8,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.85
+                })
+            );
+            targetRing.rotation.x = -Math.PI / 2;
+            targetCoordMarker.add(targetRing);
+
+            const targetCoreDot = new THREE.Mesh(
+                new THREE.SphereGeometry(0.04, 14, 14),
+                new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+            );
+            targetCoordMarker.add(targetCoreDot);
+            scene.add(targetCoordMarker);
+
+            // -------------------------------------------------------------------------
+            // 4. 6-DOF ARTICULATED MANIPULATOR (J1..J6) & 3-TOOL TURRET
+            // -------------------------------------------------------------------------
+            const robotRoot = new THREE.Group();
+            robotRoot.position.set(-1.0, 0, 0.25);
+            scene.add(robotRoot);
+
+            // Heavy mounting base
+            const basePlate = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.15, 1.28, 0.36, 32),
+                materials.basePlate
+            );
+            basePlate.position.y = 0.18;
+            basePlate.castShadow = true;
+            basePlate.receiveShadow = true;
+            robotRoot.add(basePlate);
+
+            // J1: Base Yaw (rotation around Y)
+            const j1Pivot = new THREE.Group();
+            j1Pivot.position.set(0, 0.36, 0);
+            robotRoot.add(j1Pivot);
+
+            const turretBase = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.76, 0.86, 0.62, 28),
+                materials.whiteShell
+            );
+            turretBase.position.y = 0.31;
+            turretBase.castShadow = true;
+            j1Pivot.add(turretBase);
+
+            const j1Band = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.81, 0.81, 0.12, 28),
+                materials.blueAccent
+            );
+            j1Band.position.y = 0.12;
+            j1Pivot.add(j1Band);
+
+            // J2: Shoulder Pitch (rotation around Z at shoulder height)
+            const SHOULDER_Y = 0.98;
+            const j2Pivot = new THREE.Group();
+            j2Pivot.position.set(0, SHOULDER_Y, 0);
+            j1Pivot.add(j2Pivot);
+
+            const shoulderJointDrum = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.44, 0.44, 0.92, 24),
+                materials.darkMetal
+            );
+            shoulderJointDrum.rotation.x = Math.PI / 2;
+            shoulderJointDrum.castShadow = true;
+            j2Pivot.add(shoulderJointDrum);
+
+            const L1 = 2.8;
+            const upperArm = new THREE.Mesh(
+                new THREE.BoxGeometry(0.46, L1, 0.52),
+                materials.whiteShell
+            );
+            upperArm.position.set(0, L1 * 0.5, 0);
+            upperArm.castShadow = true;
+            j2Pivot.add(upperArm);
+
+            const upperArmStripe = new THREE.Mesh(
+                new THREE.BoxGeometry(0.48, 0.16, 0.54),
+                materials.blueAccent
+            );
+            upperArmStripe.position.set(0, L1 * 0.62, 0);
+            j2Pivot.add(upperArmStripe);
+
+            // J3: Elbow Pitch (rotation around Z)
+            const j3Pivot = new THREE.Group();
+            j3Pivot.position.set(0, L1, 0);
+            j2Pivot.add(j3Pivot);
+
+            const elbowDrum = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.38, 0.38, 0.84, 24),
+                materials.darkMetal
+            );
+            elbowDrum.rotation.x = Math.PI / 2;
+            elbowDrum.castShadow = true;
+            j3Pivot.add(elbowDrum);
+
+            // J4: Forearm Roll (rotation around local +X)
+            const j4Pivot = new THREE.Group();
+            j3Pivot.add(j4Pivot);
+
+            const L2 = 2.8;
+            const forearmTube = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.24, 0.31, L2, 24),
+                materials.whiteShell
+            );
+            forearmTube.rotation.z = -Math.PI / 2;
+            forearmTube.position.set(L2 * 0.5, 0, 0);
+            forearmTube.castShadow = true;
+            j4Pivot.add(forearmTube);
+
+            const forearmRollRing = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.33, 0.33, 0.14, 24),
+                materials.blueAccent
+            );
+            forearmRollRing.rotation.z = -Math.PI / 2;
+            forearmRollRing.position.set(L2 * 0.55, 0, 0);
+            j4Pivot.add(forearmRollRing);
+
+            // J5: Wrist Pitch (rotation around Z)
+            const j5Pivot = new THREE.Group();
+            j5Pivot.position.set(L2, 0, 0);
+            j4Pivot.add(j5Pivot);
+
+            const wristDrum = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.25, 0.25, 0.62, 20),
+                materials.darkMetal
+            );
+            wristDrum.rotation.x = Math.PI / 2;
+            wristDrum.castShadow = true;
+            j5Pivot.add(wristDrum);
+
+            // J6: Wrist Flange Roll + 6-Axis Force/Torque Sensor
+            const j6Pivot = new THREE.Group();
+            j5Pivot.add(j6Pivot);
+
+            const ftSensorMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.28, 0.28, 0.18, 24),
+                materials.copperSensor
+            );
+            ftSensorMesh.rotation.z = -Math.PI / 2;
+            ftSensorMesh.position.set(0.26, 0, 0);
+            ftSensorMesh.castShadow = true;
+            j6Pivot.add(ftSensorMesh);
+
+            // Vision & 3D LiDAR module mounted on the wrist head
+            const visionModule = new THREE.Group();
+            visionModule.position.set(0.45, 0.34, 0);
+            j6Pivot.add(visionModule);
+
+            const visionHousing = new THREE.Mesh(
+                new THREE.BoxGeometry(0.36, 0.22, 0.44),
+                materials.darkMetal
+            );
+            visionHousing.castShadow = true;
+            visionModule.add(visionHousing);
+
+            const lensMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+            const camLensL = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.06, 16), lensMat);
+            camLensL.rotation.z = Math.PI / 2;
+            camLensL.position.set(0.19, 0.02, -0.11);
+            visionModule.add(camLensL);
+
+            const camLensR = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.06, 16), lensMat);
+            camLensR.rotation.z = Math.PI / 2;
+            camLensR.position.set(0.19, 0.02, 0.11);
+            visionModule.add(camLensR);
+
+            // Laser scanning beam line
+            const scanBeamGeo = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(0.2, 0, 0),
+                new THREE.Vector3(1.9, -0.34, 0)
+            ]);
+            const scanBeamLine = new THREE.Line(
+                scanBeamGeo,
+                new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 })
+            );
+            scanBeamLine.frustumCulled = false;
+            visionModule.add(scanBeamLine);
+
+            // 3-Tool Turret Head (1) сверло, 2) пломба, 3) УФ)
+            // Oriented so the active tool axis points along local -Y (strictly vertical downward)
+            const turretCarrier = new THREE.Group();
+            turretCarrier.position.set(0.46, 0, 0);
+            turretCarrier.rotation.z = Math.PI / 2; // carrier -Y  ->  flange +X (J6 roll axis == tool axis)
+            j6Pivot.add(turretCarrier);
+
+            const turretHub = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.32, 0.32, 0.24, 24),
+                materials.whiteShell
+            );
+            turretHub.castShadow = true;
+            
+            const turretRotator = new THREE.Group();
+            turretCarrier.add(turretRotator);
+            // Revolver layout: rotator centre is offset so the ACTIVE tool always lies exactly on the flange axis
+            turretRotator.position.set(-0.22, 0, 0);
+            turretRotator.add(turretHub);
+
+            // Tool 0 (1) сверло): High-speed micro-bur + coolant spray nozzle pointing along -Y
+            const tool0Group = new THREE.Group();
+            tool0Group.position.set(0.22, -0.22, 0);
+            turretRotator.add(tool0Group);
+
+            const handpiece0 = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.055, 0.075, 0.48, 16),
+                materials.steelTool
+            );
+            handpiece0.position.y = -0.22;
+            handpiece0.castShadow = true;
+            tool0Group.add(handpiece0);
+
+            const burBit = new THREE.Mesh(
+                new THREE.ConeGeometry(0.036, 0.26, 6),
+                materials.copperSensor
+            );
+            burBit.rotation.x = Math.PI;
+            burBit.position.y = -0.56;
+            tool0Group.add(burBit);
+
+            // Coolant spray cone (visible when drilling with coolant enabled)
+            const coolantSpray = new THREE.Mesh(
+                new THREE.ConeGeometry(0.11, 0.34, 16, 1, true),
+                new THREE.MeshBasicMaterial({
+                    color: 0x38bdf8,
+                    transparent: true,
+                    opacity: 0.35,
+                    side: THREE.DoubleSide
+                })
+            );
+            coolantSpray.rotation.x = Math.PI;
+            coolantSpray.position.y = -0.68;
+            coolantSpray.visible = false;
+            tool0Group.add(coolantSpray);
+
+            // Tool 1 (2) пломба): Composite filling syringe dispenser pointing along -Y
+            const tool1Group = new THREE.Group();
+            const a1 = (Math.PI * 2) / 3;
+            tool1Group.position.set(Math.cos(a1) * 0.22, -0.22, Math.sin(a1) * 0.22);
+            turretRotator.add(tool1Group);
+
+            const syringeBarrel = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.075, 0.075, 0.44, 16),
+                materials.syringeBody
+            );
+            syringeBarrel.position.y = -0.2;
+            tool1Group.add(syringeBarrel);
+
+            const syringePlunger = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.06, 0.06, 0.14, 14),
+                materials.blueAccent
+            );
+            syringePlunger.position.y = -0.06;
+            tool1Group.add(syringePlunger);
+
+            const syringeNeedle = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.014, 0.02, 0.26, 12),
+                materials.steelTool
+            );
+            syringeNeedle.position.y = -0.52;
+            tool1Group.add(syringeNeedle);
+
+            // Tool 2 (3) УФ): UV curing LED lamp + beam cone pointing along -Y
+            const tool2Group = new THREE.Group();
+            const a2 = (Math.PI * 4) / 3;
+            tool2Group.position.set(Math.cos(a2) * 0.22, -0.22, Math.sin(a2) * 0.22);
+            turretRotator.add(tool2Group);
+
+            const uvBody = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.06, 0.075, 0.46, 16),
+                materials.darkMetal
+            );
+            uvBody.position.y = -0.21;
+            tool2Group.add(uvBody);
+
+            const uvTip = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.024, 0.032, 0.14, 14),
+                new THREE.MeshBasicMaterial({ color: 0x818cf8 })
+            );
+            uvTip.position.y = -0.5;
+            tool2Group.add(uvTip);
+
+            const uvCone = new THREE.Mesh(
+                new THREE.ConeGeometry(0.16, 0.42, 20, 1, true),
+                new THREE.MeshBasicMaterial({
+                    color: 0x6366f1,
+                    transparent: true,
+                    opacity: 0.28,
+                    side: THREE.DoubleSide
+                })
+            );
+            uvCone.rotation.x = Math.PI;
+            uvCone.position.y = -0.72;
+            uvCone.visible = false;
+            tool2Group.add(uvCone);
+
+            // TCP anchor node (tip of active tool, pointing along local -Y straight down)
+            const tcpNode = new THREE.Object3D();
+            tcpNode.position.set(0, -0.91, 0);
+            turretCarrier.add(tcpNode);
+
+            // -------------------------------------------------------------------------
+            // 5. FULL 6-DOF COUPLED KINEMATIC CHAIN SOLVER (J1..J6)
+            // -------------------------------------------------------------------------
+            // All 6 joints (J1 base yaw, J2 shoulder pitch, J3 elbow pitch,
+            // J4 forearm roll, J5 wrist pitch, J6 wrist/head roll) are coupled through
+            // the live Three.js hierarchy so moving any joint updates the full chain
+            // and points the active tool head vertically downward onto the caries.
+            const currentJoints = [0.0, -0.35, -0.78, 0.0, -0.44, 0.0];
+            const targetJoints = [0.0, -0.35, -0.78, 0.0, -0.44, 0.0];
+            let desiredHeadPitch = -Math.PI * 0.5;
+            let desiredHeadRoll = 0.0;
+
+            const JOINT_LIMITS = [
+                [-2.4, 2.4],   // J1: base yaw around Y
+                [-1.45, 1.35], // J2: shoulder pitch around Z
+                [-2.35, 1.45], // J3: elbow pitch around Z
+                [-2.2, 2.2],   // J4: forearm roll around X
+                [-2.2, 2.2],   // J5: wrist pitch around Z
+                [-2.6, 2.6]    // J6: head/flange roll around X
+            ];
+
+            function clampJoint(idx, angle) {
+                const lim = JOINT_LIMITS[idx];
+                return Math.max(lim[0], Math.min(lim[1], angle));
+            }
+
+            function applyJointAngles(q) {
+                j1Pivot.rotation.y = q[0];
+                j2Pivot.rotation.z = q[1];
+                j3Pivot.rotation.z = q[2];
+                j4Pivot.rotation.x = q[3];
+                j5Pivot.rotation.z = q[4];
+                j6Pivot.rotation.x = q[5];
+            }
+
+            // Tip of every tool in turretCarrier coordinates (the active slot sits on the flange axis)
+            const TOOL_TIP_Y = [-0.91, -0.87, -0.79]; // 0 = bur, 1 = syringe needle, 2 = UV tip
+            const FLANGE_TO_CARRIER = 0.46;
+            const SHOULDER_WORLD_Y = 0.36 + SHOULDER_Y;
+
+            // Analytic 6-DOF inverse kinematics.
+            //  J1 aims the arm plane at the target, J2/J3 reach the wrist centre (2-link solution),
+            //  J5 bends the flange so the tool axis points exactly straight DOWN (-Y) onto the tooth
+            //  (q2 + q3 + q5 = -90 deg), J4 stays neutral so the bend plane is never twisted,
+            //  J6 rolls the head AROUND the tool axis (it can no longer tilt the tool).
+            function solveCoupled6DIK(worldGoal, headPitchRad, headRollRad) {
+                desiredHeadRoll = headRollRad || 0.0;
+                const toolLen = FLANGE_TO_CARRIER - TOOL_TIP_Y[activeTool];
+
+                const dx = worldGoal.x - robotRoot.position.x;
+                const dz = worldGoal.z - robotRoot.position.z;
+                let wy = worldGoal.y + toolLen - SHOULDER_WORLD_Y;
+                let r = Math.hypot(dx, dz);
+                const q1 = Math.atan2(-dz, dx);
+
+                let D = Math.hypot(r, wy);
+                const maxD = L1 + L2 - 0.02;
+                const minD = Math.abs(L1 - L2) + 0.3;
+                const Dc = Math.max(minD, Math.min(maxD, D));
+                if (D > 1e-6 && Dc !== D) {
+                    r *= Dc / D;
+                    wy *= Dc / D;
+                    D = Dc;
+                }
+
+                const cosE = (D * D - L1 * L1 - L2 * L2) / (2 * L1 * L2);
+                const delta = -Math.acos(Math.max(-1, Math.min(1, cosE))); // elbow up
+                const phi1 = Math.atan2(wy, r) - Math.atan2(L2 * Math.sin(delta), L1 + L2 * Math.cos(delta));
+                const q2 = phi1 - Math.PI / 2;
+                const q3 = delta + Math.PI / 2;
+                const q5 = -Math.PI / 2 - q2 - q3;
+
+                targetJoints[0] = clampJoint(0, q1);
+                targetJoints[1] = clampJoint(1, q2);
+                targetJoints[2] = clampJoint(2, q3);
+                targetJoints[3] = 0.0;
+                targetJoints[4] = clampJoint(4, q5);
+                targetJoints[5] = clampJoint(5, desiredHeadRoll);
+            }
+
+            function syncJawOffset() {
+                const dxMm = Number(sliderJawX.value);
+                const dzMm = Number(sliderJawZ.value);
+                jawXVal.textContent = dxMm + ' мм';
+                jawZVal.textContent = dzMm + ' мм';
+                visionOffsetTag.textContent = 'Смещение челюсти: ΔX=' + dxMm + 'мм, ΔZ=' + dzMm + 'мм';
+                jawGroup.position.x = 1.65 + dxMm * 0.045;
+                jawGroup.position.z = -0.45 + dzMm * 0.045;
+            }
+
+            // -------------------------------------------------------------------------
+            // 6. SIMULATION STATE, STEP INDICATORS, TOOLS & VISION / FORCE OVERLAYS
+            // -------------------------------------------------------------------------
+            const MODE = {
+                IDLE: 'IDLE',
+                AUTO: 'AUTO',
+                MANUAL: 'MANUAL',
+                PAUSED: 'PAUSED',
+                ESTOP: 'ESTOP'
+            };
+
+            let currentMode = MODE.IDLE;
+            let modeBeforePause = MODE.AUTO;
+            let autoTime = 0;
+            let cariesRemoved = 0;
+            let compositeFilled = 0;
+            let uvCured = 0;
+            let activeTool = 0;
+            let actuatorActive = false;
+            let jogStepMm = 0.5;
+            let currentForceN = 0;
+            let forceLimitN = 2.8;
+            let feedRatePct = 100;
+
+            // Detected jaw and caries coordinates localized during autonomous reconnaissance
+            const detectedJawPos = new THREE.Vector3();
+            const detectedCariesPos = new THREE.Vector3();
+            let jawLocalized = false;
+            let cariesLocalized = false;
+            const sliderJawX = document.getElementById('slider-jaw-x');
+            const sliderJawZ = document.getElementById('slider-jaw-z');
+            const jawXVal = document.getElementById('jaw-x-val');
+            const jawZVal = document.getElementById('jaw-z-val');
+            const visionOffsetTag = document.getElementById('vision-offset-tag');
+            const chkCoolant = document.getElementById('chk-coolant');
+            const visionCanvas = document.getElementById('vision-canvas');
+            const forceChartCanvas = document.getElementById('force-chart');
+            const forceHistory = new Array(60).fill(0);
+
+            const manualTargetPos = new THREE.Vector3();
+            const activeGoalPos = new THREE.Vector3();
+            const _tcpWorldPos = new THREE.Vector3();
+            const _toothWorldPos = new THREE.Vector3();
+
+            function setTargetCoordinate(vec, showMarker) {
+                activeGoalPos.copy(vec);
+                targetCoordMarker.position.copy(vec);
+                targetCoordMarker.visible = showMarker !== undefined ? showMarker : true;
+            }
+
+            // Parked rest pose: pulled back toward the robot, clearly away from the teeth
+            const PARK_POS = new THREE.Vector3(-0.15, 2.3, 0.5);
+
+            function getCavityWorldTarget(heightOffset) {
+                const yOff = heightOffset !== undefined ? heightOffset : 0.45;
+                jawGroup.updateMatrixWorld(true);
+                targetToothGroup.getWorldPosition(_toothWorldPos);
+                return new THREE.Vector3(_toothWorldPos.x, _toothWorldPos.y + yOff, _toothWorldPos.z);
+            }
+
+            function updateStepIndicators(activeStep) {
+                for (let s = 1; s <= 5; s++) {
+                    const bar = document.getElementById('step-bar-' + s);
+                    if (!bar) continue;
+                    bar.className = 'h-1.5 rounded-full transition-colors ';
+                    if (s < activeStep) {
+                        bar.className += 'bg-emerald-400';
+                    } else if (s === activeStep) {
+                        bar.className += 'bg-sky-400';
+                    } else {
+                        bar.className += 'bg-slate-700';
+                    }
+                }
+            }
+
+            function setMode(nextMode, statusText) {
+                currentMode = nextMode;
+                const badge = document.getElementById('state-badge');
+                const subtext = document.getElementById('state-subtext');
+                const estopBtn = document.getElementById('btn-estop');
+
+                if (nextMode === MODE.AUTO) {
+                    badge.textContent = 'АВТОНОМНЫЙ РЕЖИМ';
+                    badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40';
+                    estopBtn.textContent = 'E-STOP';
+                } else if (nextMode === MODE.MANUAL) {
+                    badge.textContent = 'РУЧНОЙ КОНТРОЛЬ ВРАЧА';
+                    badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 text-sky-200 border border-sky-400/40';
+                    estopBtn.textContent = 'E-STOP';
+                } else if (nextMode === MODE.PAUSED) {
+                    badge.textContent = 'ПАУЗА';
+                    badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40';
+                    estopBtn.textContent = 'E-STOP';
+                } else if (nextMode === MODE.ESTOP) {
+                    badge.textContent = 'АВАРИЙНЫЙ СТОП (E-STOP)';
+                    badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/25 text-rose-200 border border-rose-400/50';
+                    estopBtn.textContent = 'СБРОС E-STOP';
+                    actuatorActive = false;
+                    coolantSpray.visible = false;
+                    uvCone.visible = false;
+                } else {
+                    badge.textContent = 'ГОТОВ К РАБОТЕ';
+                    badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40';
+                    estopBtn.textContent = 'E-STOP';
+                }
+
+                if (statusText && subtext) {
+                    subtext.textContent = statusText;
+                }
+            }
+
+            function selectTool(toolIdx) {
+                activeTool = Math.max(0, Math.min(2, toolIdx));
+                tcpNode.position.y = TOOL_TIP_Y[activeTool];
+                document.querySelectorAll('.tool-btn').forEach(function (btn) {
+                    const idx = Number(btn.getAttribute('data-tool'));
+                    if (idx === activeTool) {
+                        btn.className = 'tool-btn py-1.5 px-1.5 rounded-lg bg-sky-500/25 border border-sky-400 text-sky-100 transition';
+                    } else {
+                        btn.className = 'tool-btn py-1.5 px-1.5 rounded-lg bg-slate-900/90 border border-slate-700/70 text-slate-300 hover:border-slate-500 transition';
+                    }
+                });
+            }
+
+            function resetToothState() {
+                cariesRemoved = 0;
+                compositeFilled = 0;
+                uvCured = 0;
+                jawLocalized = false;
+                cariesLocalized = false;
+                cariesMesh.visible = true;
+                cariesMesh.scale.set(1, 1, 1);
+                cavityMesh.scale.set(0.01, 0.01, 0.01);
+                fillingMesh.visible = false;
+                fillingMesh.material = materials.compositeRaw;
+                fillingMesh.scale.set(0.1, 0.1, 0.1);
+                syringePlunger.position.y = -0.06;
+                updateStepIndicators(0);
+            }
+
+            function startAutonomousCycle() {
+                if (currentMode === MODE.ESTOP) {
+                    showToast('Сначала снимите E-STOP');
+                    return;
+                }
+                resetToothState();
+                autoTime = 0;
+                actuatorActive = false;
+                setMode(MODE.AUTO, 'Запуск автономного цикла препарирования и пломбирования');
+                addLog('Запущен автономный цикл лечения зуба #46.', 'auto');
+            }
+
+            function drawVisionOverlay(elapsed) {
+                if (!visionCanvas) return;
+                const rect = visionCanvas.getBoundingClientRect();
+                const w = Math.max(1, Math.floor(rect.width));
+                const h = Math.max(1, Math.floor(rect.height));
+                if (visionCanvas.width !== w || visionCanvas.height !== h) {
+                    visionCanvas.width = w;
+                    visionCanvas.height = h;
+                }
+                const ctx = visionCanvas.getContext('2d');
+                ctx.clearRect(0, 0, w, h);
+
+                ctx.fillStyle = '#07111f';
+                ctx.fillRect(0, 0, w, h);
+
+                // Subtle LiDAR scan grid
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+                ctx.lineWidth = 1;
+                for (let gx = 16; gx < w; gx += 24) {
+                    ctx.beginPath();
+                    ctx.moveTo(gx, 0);
+                    ctx.lineTo(gx, h);
+                    ctx.stroke();
+                }
+                for (let gy = 16; gy < h; gy += 24) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, gy);
+                    ctx.lineTo(w, gy);
+                    ctx.stroke();
+                }
+
+                // Target tooth & caries bounding box shifted by jaw offset
+                const shiftX = (Number(sliderJawX.value) / 20) * (w * 0.22);
+                const shiftY = (Number(sliderJawZ.value) / 20) * (h * 0.16);
+                const cx = w * 0.5 + shiftX;
+                const cy = h * 0.54 + shiftY;
+
+                ctx.fillStyle = '#e2e8f0';
+                ctx.beginPath();
+                ctx.ellipse(cx, cy, 24, 16, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (cariesRemoved < 0.99) {
+                    const rCaries = Math.max(2, 9 * (1 - cariesRemoved));
+                    ctx.fillStyle = '#451a03';
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, rCaries, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                if (compositeFilled > 0.05) {
+                    ctx.fillStyle = uvCured > 0.5 ? '#fef08a' : '#facc15';
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, 8 * compositeFilled, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Detection reticle
+                const pulse = Math.sin(elapsed * 5) * 2;
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 1.4;
+                ctx.strokeRect(cx - 28 - pulse * 0.3, cy - 20 - pulse * 0.3, 56 + pulse * 0.6, 40 + pulse * 0.6);
+
+                document.getElementById('vision-caries-pct').textContent =
+                    Math.max(0, Math.round((1 - cariesRemoved) * 100)) + '%';
+                document.getElementById('vision-fill-pct').textContent =
+                    Math.round(compositeFilled * 100) + '%';
+            }
+
+            function drawForceChart() {
+                if (!forceChartCanvas) return;
+                const rect = forceChartCanvas.getBoundingClientRect();
+                const w = Math.max(1, Math.floor(rect.width));
+                const h = Math.max(1, Math.floor(rect.height));
+                if (forceChartCanvas.width !== w || forceChartCanvas.height !== h) {
+                    forceChartCanvas.width = w;
+                    forceChartCanvas.height = h;
+                }
+                const ctx = forceChartCanvas.getContext('2d');
+                ctx.clearRect(0, 0, w, h);
+
+                forceHistory.push(currentForceN);
+                if (forceHistory.length > 60) forceHistory.shift();
+
+                // Force limit reference line
+                const maxScale = 5.0;
+                const limitY = h - Math.min(0.95, forceLimitN / maxScale) * (h - 6) - 3;
+                ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                ctx.moveTo(0, limitY);
+                ctx.lineTo(w, limitY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                ctx.strokeStyle = currentForceN > forceLimitN * 0.9 ? '#f43f5e' : '#38bdf8';
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                for (let i = 0; i < forceHistory.length; i++) {
+                    const x = (i / Math.max(1, forceHistory.length - 1)) * (w - 4) + 2;
+                    const norm = Math.min(1, forceHistory[i] / maxScale);
+                    const y = h - norm * (h - 6) - 3;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            }
+
+            // Wire up UI controls safely
+            syncJawOffset();
+            sliderJawX.addEventListener('input', syncJawOffset);
+            sliderJawZ.addEventListener('input', syncJawOffset);
+
+            document.getElementById('btn-shift-jaw').addEventListener('click', function () {
+                const rx = Math.round((Math.random() * 2 - 1) * 16);
+                const rz = Math.round((Math.random() * 2 - 1) * 16);
+                sliderJawX.value = String(rx);
+                sliderJawZ.value = String(rz);
+                syncJawOffset();
+                addLog('Челюсть смещена на ΔX=' + rx + 'мм, ΔZ=' + rz + 'мм.', 'warn');
+            });
+
+            document.getElementById('btn-start-auto').addEventListener('click', startAutonomousCycle);
+
+            document.getElementById('btn-doctor-override').addEventListener('click', function () {
+                if (currentMode === MODE.ESTOP) {
+                    showToast('Сначала снимите E-STOP');
+                    return;
+                }
+                tcpNode.getWorldPosition(manualTargetPos);
+                setMode(MODE.MANUAL, 'Врач перехватил управление TCP (X/Y/Z)');
+                addLog('Активирован ручной режим контроля врача.', 'info');
+            });
+
+            document.getElementById('btn-pause-cycle').addEventListener('click', function () {
+                if (currentMode === MODE.ESTOP) return;
+                if (currentMode === MODE.PAUSED) {
+                    setMode(modeBeforePause, 'Работа продолжена');
+                    addLog('Цикл возобновлён.', 'info');
+                } else {
+                    modeBeforePause = currentMode === MODE.IDLE ? MODE.AUTO : currentMode;
+                    setMode(MODE.PAUSED, 'Цикл поставлен на паузу');
+                    addLog('Цикл приостановлен.', 'warn');
+                }
+            });
+
+            document.getElementById('btn-test-drill').addEventListener('click', function () {
+                if (currentMode === MODE.ESTOP) return;
+                resetToothState();
+                autoTime = 3.4;
+                setMode(MODE.AUTO, 'Тест этапа сверления кариеса («1) сверло»)');
+                addLog('Запущен тест этапа сверления кариеса.', 'auto');
+            });
+
+            document.getElementById('btn-test-fill').addEventListener('click', function () {
+                if (currentMode === MODE.ESTOP) return;
+                cariesRemoved = 1;
+                compositeFilled = 0.25;
+                uvCured = 0;
+                cariesMesh.visible = false;
+                cavityMesh.scale.set(1, 1, 1);
+                fillingMesh.visible = true;
+                fillingMesh.material = materials.compositeRaw;
+                fillingMesh.scale.set(0.45, 0.55, 0.45);
+                autoTime = 6.8;
+                setMode(MODE.AUTO, 'Тест внесения композита и УФ-полимеризации');
+                addLog('Запущен тест пломбирования и УФ-отверждения.', 'auto');
+            });
+
+            document.getElementById('btn-new-tooth').addEventListener('click', function () {
+                resetToothState();
+                autoTime = 0;
+                setMode(MODE.IDLE, 'Установлен новый зуб #46 с кариозной полостью');
+                addLog('Подготовлен новый кариозный зуб #46.', 'info');
+            });
+
+            document.getElementById('step-size-05').addEventListener('click', function () {
+                jogStepMm = 0.5;
+                this.className = 'px-2 py-0.5 bg-sky-500/25 text-sky-200 font-semibold';
+                document.getElementById('step-size-20').className = 'px-2 py-0.5 bg-slate-900 text-slate-400 hover:text-slate-200';
+            });
+
+            document.getElementById('step-size-20').addEventListener('click', function () {
+                jogStepMm = 2.0;
+                this.className = 'px-2 py-0.5 bg-sky-500/25 text-sky-200 font-semibold';
+                document.getElementById('step-size-05').className = 'px-2 py-0.5 bg-slate-900 text-slate-400 hover:text-slate-200';
+            });
+
+            document.querySelectorAll('.jog-btn').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    if (currentMode === MODE.ESTOP) return;
+                    if (currentMode !== MODE.MANUAL) {
+                        tcpNode.getWorldPosition(manualTargetPos);
+                        setMode(MODE.MANUAL, 'Ручной сдвиг TCP врачом');
+                    }
+                    const axis = btn.getAttribute('data-jog');
+                    const dir = Number(btn.getAttribute('data-dir'));
+                    const deltaScene = (jogStepMm / 20) * dir;
+                    if (axis === 'x') manualTargetPos.x += deltaScene;
+                    if (axis === 'y') manualTargetPos.y = Math.max(0.65, manualTargetPos.y + deltaScene);
+                    if (axis === 'z') manualTargetPos.z += deltaScene;
+                });
+            });
+
+            document.querySelectorAll('.tool-btn').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    if (currentMode === MODE.ESTOP) return;
+                    const idx = Number(btn.getAttribute('data-tool'));
+                    selectTool(idx);
+                    addLog('Выбран инструмент #' + (idx + 1) + '.', 'info');
+                });
+            });
+
+            document.getElementById('btn-toggle-actuator').addEventListener('click', function () {
+                if (currentMode === MODE.ESTOP) return;
+                actuatorActive = !actuatorActive;
+                this.textContent = actuatorActive ? '⚡ Выкл. привод' : '⚡ Вкл. привод';
+                addLog(actuatorActive ? 'Рабочий привод включён.' : 'Рабочий привод выключен.', 'info');
+            });
+
+            document.getElementById('btn-trigger-scan').addEventListener('click', function () {
+                if (currentMode === MODE.ESTOP) return;
+                const scanPt = getCavityWorldTarget(0.9).add(new THREE.Vector3(-0.9, 0.5, 0.2));
+                setTargetCoordinate(scanPt, true);
+                solveCoupled6DIK(scanPt, -Math.PI * 0.45, 0);
+                addLog('Выполнено 3D-сканирование челюсти.', 'info');
+                showToast('3D-скан челюсти обновлён');
+            });
+
+            const sliderForceLimit = document.getElementById('slider-force-limit');
+            const forceLimitVal = document.getElementById('force-limit-val');
+            const telemetryFLimit = document.getElementById('telemetry-flimit');
+            sliderForceLimit.addEventListener('input', function () {
+                forceLimitN = Number(this.value);
+                forceLimitVal.textContent = forceLimitN.toFixed(1) + ' Н';
+                telemetryFLimit.textContent = forceLimitN.toFixed(2) + ' Н';
+            });
+
+            const sliderFeedRate = document.getElementById('slider-feed-rate');
+            const feedRateVal = document.getElementById('feed-rate-val');
+            sliderFeedRate.addEventListener('input', function () {
+                feedRatePct = Number(this.value);
+                feedRateVal.textContent = feedRatePct + '%';
+            });
+
+            document.getElementById('btn-xray').addEventListener('click', function () {
+                setXrayMode(!xrayEnabled);
+                showToast(xrayEnabled ? 'Рентген-режим включён' : 'Обычный вид корпуса');
+            });
+
+            document.getElementById('btn-reset-cam').addEventListener('click', function () {
+                camera.position.copy(DEFAULT_CAM_POS);
+                controls.target.copy(DEFAULT_CAM_TARGET);
+                controls.update();
+            });
+
+            document.getElementById('btn-estop').addEventListener('click', function () {
+                if (currentMode === MODE.ESTOP) {
+                    setMode(MODE.IDLE, 'E-STOP снят, система готова к работе');
+                    addLog('Аварийный стоп снят.', 'info');
+                } else {
+                    setMode(MODE.ESTOP, 'АВАРИЙНАЯ ОСТАНОВКА ПРИВОДОВ!');
+                    addLog('АКТИВИРОВАН E-STOP! Приводы остановлены.', 'error');
+                }
+            });
+
+            // -------------------------------------------------------------------------
+            // 9. 3D LABEL PROJECTION & RESIZE HANDLER
+            // -------------------------------------------------------------------------
+            const labelBaseEl = document.getElementById('label-base');
+            const labelJawEl = document.getElementById('label-jaw');
+            const labelSensorEl = document.getElementById('label-sensor');
+            const labelScannerEl = document.getElementById('label-scanner');
+            const _projVec = new THREE.Vector3();
+
+            function projectLabel(worldObj, el) {
+                worldObj.getWorldPosition(_projVec);
+                _projVec.project(camera);
+                if (_projVec.z > 1) {
+                    el.style.opacity = '0';
+                    return;
+                }
+                const x = (_projVec.x * 0.5 + 0.5) * window.innerWidth;
+                const y = (-_projVec.y * 0.5 + 0.5) * window.innerHeight;
+                el.style.left = x + 'px';
+                el.style.top = y + 'px';
+                el.style.opacity = xrayEnabled ? '0.45' : '0.95';
+            }
+
+            window.addEventListener('resize', function () {
+                const w = Math.max(1, window.innerWidth);
+                const h = Math.max(1, window.innerHeight);
+                camera.aspect = w / h;
+                camera.updateProjectionMatrix();
+                renderer.setSize(w, h);
+            });
+
+            // -------------------------------------------------------------------------
+            // 10. MAIN ANIMATION LOOP
+            // -------------------------------------------------------------------------
+            const clock = new THREE.Clock();
+            let turretAngle = 0;
+            const _beamLocal = new THREE.Vector3();
+            let currentTurretTarget = 0;
+
+            function updateAutonomousCycle(dt) {
+                autoTime += dt * (feedRatePct / 100);
+                currentForceN = 0;
+                coolantSpray.visible = false;
+                uvCone.visible = false;
+
+                if (autoTime < 1.6) {
+                    // Step 1A: Detect jaw position in workspace via 3D LiDAR & stereo camera
+                    updateStepIndicators(1);
+                    selectTool(0);
+                    jawGroup.updateMatrixWorld(true);
+                    jawGroup.getWorldPosition(detectedJawPos);
+                    const jawScanGoal = new THREE.Vector3(
+                        detectedJawPos.x - 1.35 + Math.sin(autoTime * 3.0) * 0.12,
+                        detectedJawPos.y + 1.7,
+                        detectedJawPos.z + 0.35
+                    );
+                    setTargetCoordinate(jawScanGoal, true);
+                    solveCoupled6DIK(jawScanGoal, -Math.PI * 0.45, Math.sin(autoTime * 2.0) * 0.25);
+                    document.getElementById('state-subtext').textContent =
+                        'Шаг 1/5: Определение положения челюсти (X:' +
+                        (detectedJawPos.x * 20).toFixed(0) +
+                        ' Z:' +
+                        (detectedJawPos.z * 20).toFixed(0) +
+                        ')';
+                } else if (autoTime < 3.1) {
+                    // Step 1B: Localize exact 3D coordinates of caries lesion on tooth #46
+                    updateStepIndicators(1);
+                    selectTool(0);
+                    jawGroup.updateMatrixWorld(true);
+                    targetToothGroup.updateMatrixWorld(true);
+                    jawGroup.getWorldPosition(detectedJawPos);
+                    cariesMesh.getWorldPosition(detectedCariesPos);
+                    jawLocalized = true;
+                    cariesLocalized = true;
+
+                    const cariesScanGoal = new THREE.Vector3(
+                        detectedCariesPos.x,
+                        detectedCariesPos.y + 0.8,
+                        detectedCariesPos.z
+                    );
+                    setTargetCoordinate(detectedCariesPos, true);
+                    solveCoupled6DIK(cariesScanGoal, -Math.PI * 0.5, Math.sin(autoTime * 5.0) * 0.35);
+                    document.getElementById('state-subtext').textContent =
+                        'Шаг 1/5: Координаты кариеса определены (X:' +
+                        (detectedCariesPos.x * 20).toFixed(0) +
+                        ' Y:' +
+                        (detectedCariesPos.y * 20).toFixed(0) +
+                        ' Z:' +
+                        (detectedCariesPos.z * 20).toFixed(0) +
+                        ')';
+                } else if (autoTime < 4.1) {
+                    // Step 2: Approach detected caries coordinates with micro-bur
+                    updateStepIndicators(2);
+                    selectTool(0);
+                    targetToothGroup.updateMatrixWorld(true);
+                    cariesMesh.getWorldPosition(detectedCariesPos);
+                    cariesLocalized = true;
+                    const hoverGoal = new THREE.Vector3(
+                        detectedCariesPos.x,
+                        detectedCariesPos.y + 0.28,
+                        detectedCariesPos.z
+                    );
+                    setTargetCoordinate(detectedCariesPos, true);
+                    solveCoupled6DIK(hoverGoal, -Math.PI * 0.5, 0);
+                    document.getElementById('state-subtext').textContent =
+                        'Шаг 2/5: Подвод «1) сверло» к координатам кариеса';
+                } else if (autoTime < 7.5) {
+                    // Step 3: Drill directly into the detected caries coordinates
+                    updateStepIndicators(3);
+                    selectTool(0);
+                    targetToothGroup.updateMatrixWorld(true);
+                    cariesMesh.getWorldPosition(detectedCariesPos);
+                    cariesLocalized = true;
+                    const p = Math.min(1, (autoTime - 4.1) / 3.4);
+                    const spiralR = 0.045 * (1 - p * 0.4);
+                    const spiralX = Math.cos(p * Math.PI * 7) * spiralR;
+                    const spiralZ = Math.sin(p * Math.PI * 7) * spiralR;
+                    const drillGoal = new THREE.Vector3(
+                        detectedCariesPos.x + spiralX,
+                        detectedCariesPos.y + 0.10 - 0.14 * p,
+                        detectedCariesPos.z + spiralZ
+                    );
+                    setTargetCoordinate(drillGoal, true);
+                    solveCoupled6DIK(drillGoal, -Math.PI * 0.5, 0);
+
+                    // Caries gradually disappears while the bur works on it
+                    cariesRemoved = Math.max(cariesRemoved, p);
+                    const remC = Math.max(0.001, 1 - cariesRemoved);
+                    cariesMesh.visible = cariesRemoved < 0.97;
+                    cariesMesh.scale.set(remC, remC * 0.8, remC);
+                    const cavScale = 0.05 + 0.95 * cariesRemoved;
+                    cavityMesh.scale.set(cavScale, cavScale, cavScale);
+
+                    burBit.rotation.y += dt * 48;
+                    coolantSpray.visible = chkCoolant.checked;
+                    currentForceN = Math.min(forceLimitN * 0.85, 1.45 + Math.sin(autoTime * 24) * 0.25);
+                    document.getElementById('state-subtext').textContent =
+                        'Шаг 3/5: Сверление кариеса по координатам («1) сверло», Fz=' +
+                        currentForceN.toFixed(2) +
+                        ' Н)';
+                } else if (autoTime < 10.2) {
+                    // Step 4: Dispense composite filling ("2) пломба") into localized cavity
+                    updateStepIndicators(4);
+                    selectTool(1);
+                    targetToothGroup.updateMatrixWorld(true);
+                    cavityMesh.getWorldPosition(detectedCariesPos);
+                    cariesLocalized = true;
+                    cariesRemoved = 1;
+                    cariesMesh.visible = false;
+                    cavityMesh.scale.set(1, 1, 1);
+                    const p = Math.min(1, (autoTime - 7.5) / 2.7);
+                    const fillGoal = new THREE.Vector3(
+                        detectedCariesPos.x,
+                        detectedCariesPos.y + 0.14,
+                        detectedCariesPos.z
+                    );
+                    setTargetCoordinate(fillGoal, true);
+                    solveCoupled6DIK(fillGoal, -Math.PI * 0.5, 0);
+
+                    compositeFilled = Math.max(compositeFilled, p);
+                    fillingMesh.visible = true;
+                    fillingMesh.material = materials.compositeRaw;
+                    const fScale = 0.2 + 0.8 * compositeFilled;
+                    fillingMesh.scale.set(fScale, 0.35 + 0.65 * compositeFilled, fScale);
+                    syringePlunger.position.y = -0.06 - 0.12 * compositeFilled;
+                    
+                    currentForceN = Math.min(forceLimitN * 0.5, 0.45 + Math.sin(autoTime * 12) * 0.1);
+                    document.getElementById('state-subtext').textContent =
+                        'Шаг 4/5: Подача пломбы («2) пломба», ' + Math.round(compositeFilled * 100) + '%)';
+                } else if (autoTime < 12.8) {
+                    // Step 5: UV curing of composite filling ("3) УФ")
+                    updateStepIndicators(5);
+                    selectTool(2);
+                    targetToothGroup.updateMatrixWorld(true);
+                    fillingMesh.getWorldPosition(detectedCariesPos);
+                    cariesLocalized = true;
+                    const p = Math.min(1, (autoTime - 10.2) / 2.6);
+                    const uvGoal = new THREE.Vector3(
+                        detectedCariesPos.x,
+                        detectedCariesPos.y + 0.42,
+                        detectedCariesPos.z
+                    );
+                    setTargetCoordinate(uvGoal, true);
+                    solveCoupled6DIK(uvGoal, -Math.PI * 0.5, 0);
+
+                    uvCone.visible = true;
+                    uvTip.rotation.x += dt * 18;
+                    uvCured = Math.max(uvCured, p);
+                    if (uvCured > 0.5) {
+                        fillingMesh.material = materials.compositeCured;
+                    }
+                    currentForceN = 0.0;
+                    document.getElementById('state-subtext').textContent =
+                        'Шаг 5/5: УФ-отверждение («3) УФ», ' + Math.round(uvCured * 100) + '%)';
+                } else {
+                    // Completed cycle
+                    updateStepIndicators(6);
+                    uvCone.visible = false;
+                    fillingMesh.material = materials.compositeCured;
+                    currentForceN = 0.0;
+                    setMode(MODE.IDLE, 'Цикл завершён: полость очищена и пломба отверждена');
+                    addLog('Лечение зуба #46 успешно завершено.', 'auto');
+                }
+            }
+
+            function animate() {
+                requestAnimationFrame(animate);
+                const dt = Math.min(clock.getDelta(), 0.05);
+                const elapsed = clock.getElapsedTime();
+
+                // Keep target coordinate marker synced with tooth/caries or manual target
+                targetToothGroup.updateMatrixWorld(true);
+                cariesMesh.getWorldPosition(_toothWorldPos);
+                if (currentMode === MODE.MANUAL) {
+                    targetCoordMarker.position.copy(manualTargetPos);
+                    targetCoordMarker.visible = true;
+                } else if (currentMode === MODE.IDLE && !cariesLocalized) {
+                    targetCoordMarker.position.copy(_toothWorldPos);
+                    targetCoordMarker.visible = true;
+                }
+
+                if (currentMode === MODE.IDLE) {
+                    const idleGoal = PARK_POS.clone().add(new THREE.Vector3(
+                        Math.sin(elapsed * 0.7) * 0.03,
+                        Math.sin(elapsed * 1.1) * 0.025,
+                        Math.cos(elapsed * 0.7) * 0.03
+                    ));
+                    solveCoupled6DIK(idleGoal, -Math.PI * 0.5, 0);
+                    currentForceN = 0;
+                    coolantSpray.visible = false;
+                    uvCone.visible = false;
+                } else if (currentMode === MODE.AUTO) {
+                    updateAutonomousCycle(dt);
+                } else if (currentMode === MODE.MANUAL) {
+                    solveCoupled6DIK(manualTargetPos, -Math.PI * 0.5, 0);
+                    const distToTooth = _tcpWorldPos.distanceTo(_toothWorldPos);
+
+                    if (actuatorActive && distToTooth < 0.75) {
+                        if (activeTool === 0 && cariesRemoved < 1) {
+                            cariesRemoved = Math.min(1, cariesRemoved + dt * 0.35);
+                            const rem = Math.max(0.01, 1 - cariesRemoved);
+                            cariesMesh.visible = cariesRemoved < 0.98;
+                            cariesMesh.scale.set(rem, rem * 0.8, rem);
+                            cavityMesh.scale.set(0.05 + 0.95 * cariesRemoved, 0.05 + 0.95 * cariesRemoved, 0.05 + 0.95 * cariesRemoved);
+                            currentForceN = Math.min(forceLimitN, 1.35);
+                        } else if (activeTool === 1 && compositeFilled < 1) {
+                            compositeFilled = Math.min(1, compositeFilled + dt * 0.4);
+                            fillingMesh.visible = true;
+                            const fs = 0.2 + 0.8 * compositeFilled;
+                            fillingMesh.scale.set(fs, 0.35 + 0.65 * compositeFilled, fs);
+                            currentForceN = Math.min(forceLimitN, 0.4);
+                        } else if (activeTool === 2 && compositeFilled > 0.2) {
+                            uvCured = Math.min(1, uvCured + dt * 0.5);
+                            if (uvCured > 0.5) fillingMesh.material = materials.compositeCured;
+                            currentForceN = 0;
+                        } else {
+                            currentForceN = 0;
+                        }
+                    } else {
+                        currentForceN = 0;
+                    }
+                } else if (currentMode === MODE.PAUSED) {
+                    currentForceN = 0;
+                    coolantSpray.visible = false;
+                    uvCone.visible = false;
+                }
+
+                // Smoothly interpolate all 6 joint angles & rotate 3-tool turret (unless E-STOP is active)
+                if (currentMode !== MODE.ESTOP) {
+                    const lerpFactor = Math.min(1, dt * (7.5 * (feedRatePct / 100)));
+                    for (let i = 0; i < 6; i++) {
+                        currentJoints[i] += (targetJoints[i] - currentJoints[i]) * lerpFactor;
+                    }
+                    applyJointAngles(currentJoints);
+
+                    currentTurretTarget = (activeTool * Math.PI * 2) / 3;
+                    let dTurret = currentTurretTarget - turretAngle;
+                    dTurret = Math.atan2(Math.sin(dTurret), Math.cos(dTurret));
+                    turretAngle += dTurret * Math.min(1, dt * 9);
+                    turretRotator.rotation.y = turretAngle;
+                }
+
+                // Stereo camera / LiDAR beam always points at the caries
+                robotRoot.updateMatrixWorld(true);
+                _beamLocal.copy(_toothWorldPos);
+                visionModule.worldToLocal(_beamLocal);
+                scanBeamGeo.attributes.position.setXYZ(1, _beamLocal.x, _beamLocal.y, _beamLocal.z);
+                scanBeamGeo.attributes.position.needsUpdate = true;
+
+                // Update J1..J6 degree readouts
+                for (let j = 0; j < 6; j++) {
+                    const el = document.getElementById('deg-j' + (j + 1));
+                    if (el) {
+                        el.textContent = Math.round(THREE.MathUtils.radToDeg(currentJoints[j])) + '°';
+                    }
+                }
+
+                // Update top telemetry bar
+                tcpNode.getWorldPosition(_tcpWorldPos);
+                document.getElementById('telemetry-fz').textContent = currentForceN.toFixed(2) + ' Н';
+                document.getElementById('force-readout-inline').textContent = currentForceN.toFixed(2) + ' Н';
+                document.getElementById('telemetry-tcp').textContent =
+                    'X:' + (_tcpWorldPos.x * 20).toFixed(1) +
+                    ' Y:' + (_tcpWorldPos.y * 20).toFixed(1) +
+                    ' Z:' + (_tcpWorldPos.z * 20).toFixed(1);
+
+                const jawShiftMag = Math.hypot(Number(sliderJawX.value), Number(sliderJawZ.value));
+                document.getElementById('telemetry-vision').textContent =
+                    jawShiftMag > 1 ? 'Трекинг смещения (' + Math.round(jawShiftMag) + 'мм)' : 'Цель захвачена';
+
+                drawVisionOverlay(elapsed);
+                drawForceChart();
+
+                projectLabel(turretBase, labelBaseEl);
+                projectLabel(targetToothGroup, labelJawEl);
+                projectLabel(ftSensorMesh, labelSensorEl);
+                projectLabel(visionModule, labelScannerEl);
+
+                const dp = dustGeo.attributes.position;
+                for (let i = 0; i < dustCount; i++) {
+                    dp.array[i * 3 + 1] += Math.sin(elapsed * 0.4 + dustSeed[i]) * 0.0015;
+                    dp.array[i * 3] += Math.cos(elapsed * 0.3 + dustSeed[i]) * 0.0012;
+                }
+                dp.needsUpdate = true;
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+
+            // Initialize cleanly on load
+            applyJointAngles(currentJoints);
+            updateStepIndicators(0);
+            addLog('Система DentoBot-6DOF готова к работе.', 'info');
+            animate();
+        })();
+    </script>
+</body>
+</html>
